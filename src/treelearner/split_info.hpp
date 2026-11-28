@@ -52,6 +52,11 @@ struct SplitInfo {
   /*! \brief True if default split is left */
   bool default_left = true;
   int8_t monotone_type = 0;
+  /*! \brief Per-output sums of the children, only used by multi-output trees (not serialized) */
+  std::vector<double> multi_left_sum_gradient;
+  std::vector<double> multi_left_sum_hessian;
+  std::vector<double> multi_right_sum_gradient;
+  std::vector<double> multi_right_sum_hessian;
   inline static int Size(int max_cat_threshold) {
     return 2 * sizeof(int) + sizeof(uint32_t) + sizeof(bool) + sizeof(double) * 7 + sizeof(data_size_t) * 2 + max_cat_threshold * sizeof(uint32_t) + sizeof(int8_t);
   }

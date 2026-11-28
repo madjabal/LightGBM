@@ -71,6 +71,8 @@ ObjectiveFunction* ObjectiveFunction::CreateObjectiveFunction(const std::string&
       return new RegressionL1loss(config);
     } else if (type == std::string("quantile")) {
       return new RegressionQuantileloss(config);
+    } else if (type == std::string("multiquantile")) {
+      return new RegressionMultiQuantileloss(config);
     } else if (type == std::string("huber")) {
       return new RegressionHuberLoss(config);
     } else if (type == std::string("fair")) {
@@ -116,6 +118,8 @@ ObjectiveFunction* ObjectiveFunction::CreateObjectiveFunction(const std::string&
     return new RegressionL1loss(strs);
   } else if (type == std::string("quantile")) {
     return new RegressionQuantileloss(strs);
+  } else if (type == std::string("multiquantile")) {
+    return new RegressionMultiQuantileloss(strs);
   } else if (type == std::string("huber")) {
     return new RegressionHuberLoss(strs);
   } else if (type == std::string("fair")) {

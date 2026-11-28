@@ -87,6 +87,8 @@ Metric* Metric::CreateMetric(const std::string& type, const Config& config) {
       return new L1Metric(config);
     } else if (type == std::string("quantile")) {
       return new QuantileMetric(config);
+    } else if (type == std::string("multiquantile")) {
+      return new MultiQuantileMetric(config);
     } else if (type == std::string("huber")) {
       return new HuberLossMetric(config);
     } else if (type == std::string("fair")) {

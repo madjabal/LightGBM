@@ -51,6 +51,22 @@ class ObjectiveFunction {
   virtual void RenewTreeOutputCUDA(const double* /*score*/, const data_size_t* /*data_indices_in_leaf*/, const data_size_t* /*num_data_in_leaf*/,
     const data_size_t* /*data_start_in_leaf*/, const int /*num_leaves*/, double* /*leaf_value*/) const {}
 
+  /*!
+  * \brief Renew the leaf output of one output of a multi-output objective
+  * \param output_index Which output (e.g. which quantile) the leaf value belongs to
+  */
+  virtual double RenewTreeOutputMulti(double ori_output, std::function<double(const label_t*, int)>,
+                                      const data_size_t*,
+                                      const data_size_t*,
+                                      data_size_t,
+                                      int /*output_index*/) const { return ori_output; }
+
+  /*!
+  * \brief True if all NumModelPerIteration() outputs share a single tree structure per iteration.
+  *        Gradients for output k are stored at offset k * num_data, and the split gain is summed over outputs.
+  */
+  virtual bool IsMultiOutputSharedTree() const { return false; }
+
   virtual double BoostFromScore(int /*class_id*/) const { return 0.0; }
 
   virtual bool ClassNeedTrain(int /*class_id*/) const { return true; }

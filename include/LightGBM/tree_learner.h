@@ -7,6 +7,7 @@
 
 #include <LightGBM/config.h>
 #include <LightGBM/meta.h>
+#include <LightGBM/utils/log.h>
 #include <LightGBM/utils/json11.h>
 
 #include <string>
@@ -93,6 +94,37 @@ class TreeLearner {
 
   virtual void RenewTreeOutput(Tree* tree, const ObjectiveFunction* obj, std::function<double(const label_t*, int)> residual_getter,
                                data_size_t total_num_data, const data_size_t* bag_indices, data_size_t bag_cnt, const double* train_score) const = 0;
+
+  /*!
+  * \brief Train one tree structure shared by several outputs, with split gain summed over outputs
+  * \param gradients Gradients of each output
+  * \param hessians Hessians of each output
+  * \param is_first_tree If linear tree learning is enabled, first tree needs to be handled differently
+  * \return The tree structure; leaf values are set per output with FitLeafOutputs
+  */
+  virtual Tree* TrainMultiOutput(const std::vector<const score_t*>& /*gradients*/,
+                                 const std::vector<const score_t*>& /*hessians*/,
+                                 bool /*is_first_tree*/) {
+    Log::Fatal("Multi-output trees are not supported by this tree learner");
+    return nullptr;
+  }
+
+  /*!
+  * \brief Set the leaf values of the last trained tree to the Newton step of the given gradients
+  */
+  virtual void FitLeafOutputs(Tree* /*tree*/, const score_t* /*gradients*/, const score_t* /*hessians*/) const {
+    Log::Fatal("Multi-output trees are not supported by this tree learner");
+  }
+
+  /*!
+  * \brief Renew the leaf values of the last trained tree for one output of a multi-output objective
+  */
+  virtual void RenewTreeOutputMulti(Tree* /*tree*/, const ObjectiveFunction* /*obj*/,
+                                    std::function<double(const label_t*, int)> /*residual_getter*/,
+                                    data_size_t /*total_num_data*/, const data_size_t* /*bag_indices*/,
+                                    data_size_t /*bag_cnt*/, int /*output_index*/) const {
+    Log::Fatal("Multi-output trees are not supported by this tree learner");
+  }
 
   TreeLearner() = default;
   /*! \brief Disable copy */

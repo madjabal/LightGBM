@@ -493,6 +493,16 @@ class GBDT : public GBDTBase {
   virtual void UpdateScore(const Tree* tree, const int cur_tree_id);
 
   /*!
+  * \brief Training logic for objectives whose outputs share one tree structure per iteration
+  * \param init_scores Initial scores added on the first iteration, one per output
+  * \return True if cannot train any more
+  */
+  bool TrainOneIterMultiOutput(const score_t* gradients, const score_t* hessians, std::vector<double> init_scores);
+
+  /*! \brief Fail if the config uses a feature not supported with shared multi-output trees */
+  void CheckMultiOutputSupport(const Config* config) const;
+
+  /*!
   * \brief eval results for one metric
 
   */
