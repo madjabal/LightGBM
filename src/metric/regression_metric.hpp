@@ -318,5 +318,88 @@ class TweedieMetric : public RegressionMetric<TweedieMetric> {
 };
 
 
+/*! \brief Mean pinball loss over several quantiles, for the multiquantile objective */
+class MultiQuantileMetric : public Metric {
+ public:
+  explicit MultiQuantileMetric(const Config& config)
+      : alphas_(config.quantile_alphas), quantile_weights_(config.quantile_weights) {
+    if (quantile_weights_.empty()) {
+      quantile_weights_.assign(alphas_.size(), 1.0);
+    }
+    CHECK_EQ(quantile_weights_.size(), alphas_.size());
+  }
+
+  const std::vector<std::string>& GetName() const override {
+    return name_;
+  }
+
+  double factor_to_bigger_better() const override {
+    return -1.0f;
+  }
+
+  void Init(const Metadata& metadata, data_size_t num_data) override {
+    name_.emplace_back("multiquantile");
+    num_data_ = num_data;
+    label_ = metadata.label();
+    weights_ = metadata.weights();
+    if (weights_ == nullptr) {
+      sum_weights_ = static_cast<double>(num_data_);
+    } else {
+      sum_weights_ = 0.0f;
+      for (data_size_t i = 0; i < num_data_; ++i) {
+        sum_weights_ += weights_[i];
+      }
+    }
+  }
+
+  std::vector<double> Eval(const double* score, const ObjectiveFunction* objective) const override {
+    const int num_quantiles = static_cast<int>(alphas_.size());
+    std::vector<double> sum_loss(num_quantiles, 0.0);
+    #pragma omp parallel num_threads(OMP_NUM_THREADS())
+    {
+      std::vector<double> raw(num_quantiles);
+      std::vector<double> pred(num_quantiles);
+      std::vector<double> local_loss(num_quantiles, 0.0);
+      #pragma omp for schedule(static)
+      for (data_size_t i = 0; i < num_data_; ++i) {
+        for (int k = 0; k < num_quantiles; ++k) {
+          raw[k] = score[static_cast<size_t>(k) * num_data_ + i];
+        }
+        // evaluate what predict() returns, i.e. after the objective's rearrangement
+        if (objective != nullptr) {
+          objective->ConvertOutput(raw.data(), pred.data());
+        } else {
+          pred = raw;
+        }
+        const double w = weights_ == nullptr ? 1.0 : weights_[i];
+        for (int k = 0; k < num_quantiles; ++k) {
+          const double delta = label_[i] - pred[k];
+          local_loss[k] += w * (delta < 0 ? (alphas_[k] - 1.0) * delta : alphas_[k] * delta);
+        }
+      }
+      #pragma omp critical
+      for (int k = 0; k < num_quantiles; ++k) {
+        sum_loss[k] += local_loss[k];
+      }
+    }
+    double total = 0.0;
+    double sum_quantile_weights = 0.0;
+    for (int k = 0; k < num_quantiles; ++k) {
+      total += quantile_weights_[k] * sum_loss[k] / sum_weights_;
+      sum_quantile_weights += quantile_weights_[k];
+    }
+    return std::vector<double>(1, total / sum_quantile_weights);
+  }
+
+ private:
+  std::vector<double> alphas_;
+  std::vector<double> quantile_weights_;
+  data_size_t num_data_;
+  const label_t* label_;
+  const label_t* weights_;
+  double sum_weights_;
+  std::vector<std::string> name_;
+};
+
 }  // namespace LightGBM
 #endif   // LightGBM_METRIC_REGRESSION_METRIC_HPP_

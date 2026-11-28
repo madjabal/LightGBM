@@ -85,6 +85,8 @@ class FeatureHistogram {
 
   hist_t* RawData() { return data_; }
 
+  const FeatureMetainfo* meta() const { return meta_; }
+
   int32_t* RawDataInt32() { return reinterpret_cast<int32_t*>(data_); }
 
   int16_t* RawDataInt16() { return data_int16_; }

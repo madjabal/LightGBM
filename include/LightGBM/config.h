@@ -130,7 +130,7 @@ struct Config {
   // [no-automatically-extract]
   // [no-save]
   // type = enum
-  // options = regression, regression_l1, huber, fair, poisson, quantile, mape, gamma, tweedie, binary, multiclass, multiclassova, cross_entropy, cross_entropy_lambda, lambdarank, rank_xendcg
+  // options = regression, regression_l1, huber, fair, poisson, quantile, multiquantile, mape, gamma, tweedie, binary, multiclass, multiclassova, cross_entropy, cross_entropy_lambda, lambdarank, rank_xendcg
   // alias = objective_type, app, application, loss
   // desc = regression application
   // descl2 = ``regression``, L2 loss, aliases: ``regression_l2``, ``l2``, ``mean_squared_error``, ``mse``, ``l2_root``, ``root_mean_squared_error``, ``rmse``
@@ -139,6 +139,7 @@ struct Config {
   // descl2 = ``fair``, `Fair loss <https://www.kaggle.com/c/allstate-claims-severity/discussion/24520>`__
   // descl2 = ``poisson``, `Poisson regression <https://en.wikipedia.org/wiki/Poisson_regression>`__
   // descl2 = ``quantile``, `Quantile regression <https://en.wikipedia.org/wiki/Quantile_regression>`__
+  // descl2 = ``multiquantile``, joint quantile regression for all levels in ``quantile_alphas``. Each iteration grows one shared tree structure (split gain is summed over quantiles), leaf values are renewed per quantile, and prediction returns one column per quantile. ``num_class`` is set automatically
   // descl2 = ``mape``, `MAPE loss <https://en.wikipedia.org/wiki/Mean_absolute_percentage_error>`__, aliases: ``mean_absolute_percentage_error``
   // descl2 = ``gamma``, Gamma regression with log-link. It might be useful, e.g., for modeling insurance claims severity, or for any target that might be `gamma-distributed <https://en.wikipedia.org/wiki/Gamma_distribution#Occurrence_and_applications>`__
   // descl2 = ``tweedie``, Tweedie regression with log-link. It might be useful, e.g., for modeling total loss in insurance, or for any target that might be `tweedie-distributed <https://en.wikipedia.org/wiki/Tweedie_distribution#Occurrence_and_applications>`__
@@ -938,6 +939,26 @@ struct Config {
   // desc = parameter for `Huber loss <https://en.wikipedia.org/wiki/Huber_loss>`__ and `Quantile regression <https://en.wikipedia.org/wiki/Quantile_regression>`__
   double alpha = 0.9;
 
+  // type = multi-double
+  // default = 0.1,0.5,0.9
+  // desc = used only in ``multiquantile`` application
+  // desc = quantile levels to fit jointly, must be strictly increasing and in ``(0, 1)``
+  // desc = separate by ``,``
+  std::vector<double> quantile_alphas;
+
+  // type = multi-double
+  // default = None
+  // desc = used only in ``multiquantile`` application
+  // desc = relative weight of each quantile's pinball loss, one value per entry of ``quantile_alphas``
+  // desc = if not set, all quantiles are weighted equally
+  // desc = separate by ``,``
+  std::vector<double> quantile_weights;
+
+  // desc = used only in ``multiquantile`` application
+  // desc = if ``true``, the predicted quantiles of each row are sorted (rearranged), which guarantees they never cross
+  // desc = sorting never increases the summed pinball loss. Training itself is unconstrained, and raw scores (``raw_score=True``) are not sorted
+  bool multiquantile_monotone = true;
+
   // check = >0.0
   // desc = used only in ``fair`` ``regression`` application
   // desc = parameter for `Fair loss <https://www.kaggle.com/c/allstate-claims-severity/discussion/24520>`__
@@ -997,6 +1018,7 @@ struct Config {
   // descl2 = ``l2``, square loss, aliases: ``mean_squared_error``, ``mse``, ``regression_l2``, ``regression``
   // descl2 = ``rmse``, root square loss, aliases: ``root_mean_squared_error``, ``l2_root``
   // descl2 = ``quantile``, `Quantile regression <https://en.wikipedia.org/wiki/Quantile_regression>`__
+  // descl2 = ``multiquantile``, mean pinball loss over ``quantile_alphas`` (weighted by ``quantile_weights``)
   // descl2 = ``mape``, `MAPE loss <https://en.wikipedia.org/wiki/Mean_absolute_percentage_error>`__, aliases: ``mean_absolute_percentage_error``
   // descl2 = ``huber``, `Huber loss <https://en.wikipedia.org/wiki/Huber_loss>`__
   // descl2 = ``fair``, `Fair loss <https://www.kaggle.com/c/allstate-claims-severity/discussion/24520>`__

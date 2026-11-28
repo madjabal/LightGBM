@@ -95,6 +95,7 @@ void GBDT::Init(const Config* config, const Dataset* train_data, const Objective
       Log::Fatal("Cannot use ``monotone_constraints`` in %s objective, please disable it.", objective_function_->GetName());
     }
   }
+  CheckMultiOutputSupport(config);
 
   data_sample_strategy_.reset(SampleStrategy::CreateSampleStrategy(config_.get(), train_data_, objective_function_, num_tree_per_iteration_));
   is_constant_hessian_ = GetIsConstHessian(objective_function);
@@ -248,6 +249,9 @@ void GBDT::Train(int snapshot_freq, const std::string& model_output_path) {
 }
 
 void GBDT::RefitTree(const std::vector<std::vector<int>>& tree_leaf_prediction) {
+  if (objective_function_ != nullptr && objective_function_->IsMultiOutputSharedTree()) {
+    Log::Fatal("Refitting is not supported for the %s objective", objective_function_->GetName());
+  }
   CHECK_GT(tree_leaf_prediction.size(), 0);
   CHECK_EQ(static_cast<size_t>(num_data_), tree_leaf_prediction.size());
   CHECK_EQ(static_cast<size_t>(models_.size()), tree_leaf_prediction[0].size());
@@ -370,6 +374,10 @@ bool GBDT::TrainOneIter(const score_t* gradients, const score_t* hessians) {
     ResetGradientBuffers();
   }
 
+  if (objective_function_ != nullptr && objective_function_->IsMultiOutputSharedTree()) {
+    return TrainOneIterMultiOutput(gradients, hessians, init_scores);
+  }
+
   bool should_continue = false;
   for (int cur_tree_id = 0; cur_tree_id < num_tree_per_iteration_; ++cur_tree_id) {
     const size_t offset = static_cast<size_t>(cur_tree_id) * num_data_;
@@ -431,6 +439,122 @@ bool GBDT::TrainOneIter(const score_t* gradients, const score_t* hessians) {
     return true;
   }
 
+  ++iter_;
+  return false;
+}
+
+void GBDT::CheckMultiOutputSupport(const Config* config) const {
+  if (objective_function_ == nullptr || !objective_function_->IsMultiOutputSharedTree()) {
+    return;
+  }
+  const char* name = objective_function_->GetName();
+  if (config->boosting != std::string("gbdt")) {
+    Log::Fatal("The %s objective only supports boosting=gbdt", name);
+  }
+  if (config->device_type != std::string("cpu")) {
+    Log::Fatal("The %s objective only supports device_type=cpu", name);
+  }
+  if (config->tree_learner != std::string("serial")) {
+    Log::Fatal("The %s objective only supports tree_learner=serial", name);
+  }
+  if (config->linear_tree) {
+    Log::Fatal("The %s objective does not support linear_tree", name);
+  }
+  if (config->use_quantized_grad) {
+    Log::Fatal("The %s objective does not support use_quantized_grad", name);
+  }
+  if (config->path_smooth > kEpsilon) {
+    Log::Fatal("The %s objective does not support path_smooth", name);
+  }
+  if (!config->forcedsplits_filename.empty()) {
+    Log::Fatal("The %s objective does not support forced splits", name);
+  }
+  if (config->cegb_tradeoff < 1.0 || config->cegb_penalty_split > 0.0 ||
+      !config->cegb_penalty_feature_lazy.empty() || !config->cegb_penalty_feature_coupled.empty()) {
+    Log::Fatal("The %s objective does not support cost-effective gradient boosting", name);
+  }
+  if (config->data_sample_strategy == std::string("goss")) {
+    Log::Fatal("The %s objective does not support data_sample_strategy=goss", name);
+  }
+}
+
+bool GBDT::TrainOneIterMultiOutput(const score_t* gradients, const score_t* hessians,
+                                   std::vector<double> init_scores) {
+  const bool is_use_subset = data_sample_strategy_->is_use_subset();
+  const data_size_t bag_data_cnt = data_sample_strategy_->bag_data_cnt();
+  const auto& bag_data_indices = data_sample_strategy_->bag_data_indices();
+  const int num_outputs = num_tree_per_iteration_;
+
+  std::vector<const score_t*> output_gradients(num_outputs);
+  std::vector<const score_t*> output_hessians(num_outputs);
+  for (int k = 0; k < num_outputs; ++k) {
+    const size_t offset = static_cast<size_t>(k) * num_data_;
+    auto grad = gradients + offset;
+    auto hess = hessians + offset;
+    // need to copy gradients for bagging subset.
+    if (is_use_subset && bag_data_cnt < num_data_) {
+      for (int i = 0; i < bag_data_cnt; ++i) {
+        gradients_pointer_[offset + i] = grad[bag_data_indices[i]];
+        hessians_pointer_[offset + i] = hess[bag_data_indices[i]];
+      }
+      grad = gradients_pointer_ + offset;
+      hess = hessians_pointer_ + offset;
+    }
+    output_gradients[k] = grad;
+    output_hessians[k] = hess;
+  }
+
+  // one tree structure for all outputs, split gain summed over outputs
+  std::unique_ptr<Tree> structure;
+  if (train_data_->num_features() > 0) {
+    const bool is_first_tree = models_.size() < static_cast<size_t>(num_outputs);
+    structure.reset(tree_learner_->TrainMultiOutput(output_gradients, output_hessians, is_first_tree));
+  }
+
+  if (structure == nullptr || structure->num_leaves() <= 1) {
+    if (models_.size() < static_cast<size_t>(num_outputs)) {
+      // only add default score one-time
+      for (int k = 0; k < num_outputs; ++k) {
+        if (!config_->boost_from_average && !train_score_updater_->has_init_score()) {
+          init_scores[k] = ObtainAutomaticInitialScore(objective_function_, k);
+          train_score_updater_->AddScore(init_scores[k], k);
+          for (auto& score_updater : valid_score_updater_) {
+            score_updater->AddScore(init_scores[k], k);
+          }
+        }
+        std::unique_ptr<Tree> new_tree(new Tree(2, false, false));
+        new_tree->AsConstantTree(init_scores[k]);
+        models_.push_back(std::move(new_tree));
+      }
+    }
+    Log::Warning("Stopped training because there are no more leaves that meet the split requirements");
+    if (models_.size() > static_cast<size_t>(num_outputs)) {
+      for (int k = 0; k < num_outputs; ++k) {
+        models_.pop_back();
+      }
+    }
+    return true;
+  }
+
+  // each output gets its own copy of the structure, with leaf values renewed for that output
+  std::vector<std::unique_ptr<Tree>> new_trees(num_outputs);
+  for (int k = 0; k < num_outputs; ++k) {
+    new_trees[k].reset(new Tree(*structure));
+    tree_learner_->FitLeafOutputs(new_trees[k].get(), output_gradients[k], output_hessians[k]);
+    auto score_ptr = train_score_updater_->score() + static_cast<size_t>(k) * num_data_;
+    auto residual_getter = [score_ptr](const label_t* label, int i) {return static_cast<double>(label[i]) - score_ptr[i]; };
+    tree_learner_->RenewTreeOutputMulti(new_trees[k].get(), objective_function_, residual_getter,
+                                        num_data_, bag_data_indices.data(), bag_data_cnt, k);
+  }
+
+  for (int k = 0; k < num_outputs; ++k) {
+    new_trees[k]->Shrinkage(shrinkage_rate_);
+    UpdateScore(new_trees[k].get(), k);
+    if (std::fabs(init_scores[k]) > kEpsilon) {
+      new_trees[k]->AddBias(init_scores[k]);
+    }
+    models_.push_back(std::move(new_trees[k]));
+  }
   ++iter_;
   return false;
 }
@@ -721,6 +845,7 @@ void GBDT::ResetTrainingData(const Dataset* train_data, const ObjectiveFunction*
       Log::Fatal("Cannot use ``monotone_constraints`` in %s objective, please disable it.", objective_function_->GetName());
     }
   }
+  CheckMultiOutputSupport(config_.get());
   is_constant_hessian_ = GetIsConstHessian(objective_function);
 
   // push training metrics
@@ -787,6 +912,7 @@ void GBDT::ResetConfig(const Config* config) {
   if (objective_function_ != nullptr && objective_function_->IsRenewTreeOutput() && !config->monotone_constraints.empty()) {
     Log::Fatal("Cannot use ``monotone_constraints`` in %s objective, please disable it.", objective_function_->GetName());
   }
+  CheckMultiOutputSupport(new_config.get());
   early_stopping_round_ = new_config->early_stopping_round;
   shrinkage_rate_ = new_config->learning_rate;
   if (tree_learner_ != nullptr) {

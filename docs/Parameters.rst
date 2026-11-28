@@ -69,7 +69,7 @@ Core Parameters
 
    -  **Note**: can be used only in CLI version; for language-specific packages you can use the correspondent functions
 
--  ``objective`` :raw-html:`<a id="objective" title="Permalink to this parameter" href="#objective">&#x1F517;&#xFE0E;</a>`, default = ``regression``, type = enum, options: ``regression``, ``regression_l1``, ``huber``, ``fair``, ``poisson``, ``quantile``, ``mape``, ``gamma``, ``tweedie``, ``binary``, ``multiclass``, ``multiclassova``, ``cross_entropy``, ``cross_entropy_lambda``, ``lambdarank``, ``rank_xendcg``, aliases: ``objective_type``, ``app``, ``application``, ``loss``
+-  ``objective`` :raw-html:`<a id="objective" title="Permalink to this parameter" href="#objective">&#x1F517;&#xFE0E;</a>`, default = ``regression``, type = enum, options: ``regression``, ``regression_l1``, ``huber``, ``fair``, ``poisson``, ``quantile``, ``multiquantile``, ``mape``, ``gamma``, ``tweedie``, ``binary``, ``multiclass``, ``multiclassova``, ``cross_entropy``, ``cross_entropy_lambda``, ``lambdarank``, ``rank_xendcg``, aliases: ``objective_type``, ``app``, ``application``, ``loss``
 
    -  regression application
 
@@ -84,6 +84,8 @@ Core Parameters
       -  ``poisson``, `Poisson regression <https://en.wikipedia.org/wiki/Poisson_regression>`__
 
       -  ``quantile``, `Quantile regression <https://en.wikipedia.org/wiki/Quantile_regression>`__
+
+      -  ``multiquantile``, joint quantile regression for all levels in ``quantile_alphas``. Each iteration grows one shared tree structure (split gain is summed over quantiles), leaf values are renewed per quantile, and prediction returns one column per quantile. ``num_class`` is set automatically
 
       -  ``mape``, `MAPE loss <https://en.wikipedia.org/wiki/Mean_absolute_percentage_error>`__, aliases: ``mean_absolute_percentage_error``
 
@@ -1087,6 +1089,32 @@ Objective Parameters
 
    -  parameter for `Huber loss <https://en.wikipedia.org/wiki/Huber_loss>`__ and `Quantile regression <https://en.wikipedia.org/wiki/Quantile_regression>`__
 
+-  ``quantile_alphas`` :raw-html:`<a id="quantile_alphas" title="Permalink to this parameter" href="#quantile_alphas">&#x1F517;&#xFE0E;</a>`, default = ``0.1,0.5,0.9``, type = multi-double
+
+   -  used only in ``multiquantile`` application
+
+   -  quantile levels to fit jointly, must be strictly increasing and in ``(0, 1)``
+
+   -  separate by ``,``
+
+-  ``quantile_weights`` :raw-html:`<a id="quantile_weights" title="Permalink to this parameter" href="#quantile_weights">&#x1F517;&#xFE0E;</a>`, default = ``None``, type = multi-double
+
+   -  used only in ``multiquantile`` application
+
+   -  relative weight of each quantile's pinball loss, one value per entry of ``quantile_alphas``
+
+   -  if not set, all quantiles are weighted equally
+
+   -  separate by ``,``
+
+-  ``multiquantile_monotone`` :raw-html:`<a id="multiquantile_monotone" title="Permalink to this parameter" href="#multiquantile_monotone">&#x1F517;&#xFE0E;</a>`, default = ``true``, type = bool
+
+   -  used only in ``multiquantile`` application
+
+   -  if ``true``, the predicted quantiles of each row are sorted (rearranged), which guarantees they never cross
+
+   -  sorting never increases the summed pinball loss. Training itself is unconstrained, and raw scores (``raw_score=True``) are not sorted
+
 -  ``fair_c`` :raw-html:`<a id="fair_c" title="Permalink to this parameter" href="#fair_c">&#x1F517;&#xFE0E;</a>`, default = ``1.0``, type = double, constraints: ``fair_c > 0.0``
 
    -  used only in ``fair`` ``regression`` application
@@ -1157,6 +1185,8 @@ Metric Parameters
       -  ``rmse``, root square loss, aliases: ``root_mean_squared_error``, ``l2_root``
 
       -  ``quantile``, `Quantile regression <https://en.wikipedia.org/wiki/Quantile_regression>`__
+
+      -  ``multiquantile``, mean pinball loss over ``quantile_alphas`` (weighted by ``quantile_weights``)
 
       -  ``mape``, `MAPE loss <https://en.wikipedia.org/wiki/Mean_absolute_percentage_error>`__, aliases: ``mean_absolute_percentage_error``
 

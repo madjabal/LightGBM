@@ -298,6 +298,9 @@ const std::unordered_set<std::string>& Config::parameter_set() {
   "boost_from_average",
   "reg_sqrt",
   "alpha",
+  "quantile_alphas",
+  "quantile_weights",
+  "multiquantile_monotone",
   "fair_c",
   "poisson_max_delta_step",
   "tweedie_variance_power",
@@ -601,6 +604,16 @@ void Config::GetMembersFromString(const std::unordered_map<std::string, std::str
   GetDouble(params, "alpha", &alpha);
   CHECK_GT(alpha, 0.0);
 
+  if (GetString(params, "quantile_alphas", &tmp_str)) {
+    quantile_alphas = Common::StringToArray<double>(tmp_str, ',');
+  }
+
+  if (GetString(params, "quantile_weights", &tmp_str)) {
+    quantile_weights = Common::StringToArray<double>(tmp_str, ',');
+  }
+
+  GetBool(params, "multiquantile_monotone", &multiquantile_monotone);
+
   GetDouble(params, "fair_c", &fair_c);
   CHECK_GT(fair_c, 0.0);
 
@@ -758,6 +771,9 @@ std::string Config::SaveMembersToString() const {
   str_buf << "[boost_from_average: " << boost_from_average << "]\n";
   str_buf << "[reg_sqrt: " << reg_sqrt << "]\n";
   str_buf << "[alpha: " << alpha << "]\n";
+  str_buf << "[quantile_alphas: " << Common::Join(quantile_alphas, ",") << "]\n";
+  str_buf << "[quantile_weights: " << Common::Join(quantile_weights, ",") << "]\n";
+  str_buf << "[multiquantile_monotone: " << multiquantile_monotone << "]\n";
   str_buf << "[fair_c: " << fair_c << "]\n";
   str_buf << "[poisson_max_delta_step: " << poisson_max_delta_step << "]\n";
   str_buf << "[tweedie_variance_power: " << tweedie_variance_power << "]\n";
@@ -898,6 +914,9 @@ const std::unordered_map<std::string, std::vector<std::string>>& Config::paramet
     {"boost_from_average", {}},
     {"reg_sqrt", {}},
     {"alpha", {}},
+    {"quantile_alphas", {}},
+    {"quantile_weights", {}},
+    {"multiquantile_monotone", {}},
     {"fair_c", {}},
     {"poisson_max_delta_step", {}},
     {"tweedie_variance_power", {}},
@@ -1041,6 +1060,9 @@ const std::unordered_map<std::string, std::string>& Config::ParameterTypes() {
     {"boost_from_average", "bool"},
     {"reg_sqrt", "bool"},
     {"alpha", "double"},
+    {"quantile_alphas", "vector<double>"},
+    {"quantile_weights", "vector<double>"},
+    {"multiquantile_monotone", "bool"},
     {"fair_c", "double"},
     {"poisson_max_delta_step", "double"},
     {"tweedie_variance_power", "double"},

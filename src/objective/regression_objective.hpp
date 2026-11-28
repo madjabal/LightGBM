@@ -572,6 +572,176 @@ class RegressionQuantileloss : public RegressionL2loss {
   score_t alpha_;
 };
 
+/*!
+* \brief Joint quantile regression for several quantile levels.
+*        All quantiles share one tree structure per iteration; leaf values are renewed per quantile.
+*        Gradients, hessians and scores of quantile k are stored at offset k * num_data.
+*/
+class RegressionMultiQuantileloss : public ObjectiveFunction {
+ public:
+  explicit RegressionMultiQuantileloss(const Config& config)
+      : alphas_(config.quantile_alphas), quantile_weights_(config.quantile_weights),
+        monotone_(config.multiquantile_monotone) {
+    CheckParams();
+  }
+
+  explicit RegressionMultiQuantileloss(const std::vector<std::string>& strs) : monotone_(true) {
+    for (const auto& str : strs) {
+      auto tokens = Common::Split(str.c_str(), ':');
+      if (tokens.size() != 2) {
+        continue;
+      }
+      if (tokens[0] == std::string("alphas")) {
+        alphas_ = Common::StringToArray<double>(tokens[1], ',');
+      } else if (tokens[0] == std::string("weights")) {
+        quantile_weights_ = Common::StringToArray<double>(tokens[1], ',');
+      } else if (tokens[0] == std::string("monotone")) {
+        monotone_ = tokens[1] == std::string("1");
+      }
+    }
+    CheckParams();
+  }
+
+  ~RegressionMultiQuantileloss() {}
+
+  void Init(const Metadata& metadata, data_size_t num_data) override {
+    num_data_ = num_data;
+    label_ = metadata.label();
+    weights_ = metadata.weights();
+  }
+
+  void GetGradients(const double* score, score_t* gradients,
+                    score_t* hessians) const override {
+    // same float arithmetic as RegressionQuantileloss, so a single quantile reproduces it exactly
+    for (int k = 0; k < num_quantiles(); ++k) {
+      const size_t offset = static_cast<size_t>(k) * num_data_;
+      const score_t alpha = static_cast<score_t>(alphas_[k]);
+      const score_t qw = static_cast<score_t>(quantile_weights_[k]);
+      #pragma omp parallel for num_threads(OMP_NUM_THREADS()) schedule(static)
+      for (data_size_t i = 0; i < num_data_; ++i) {
+        const score_t w = weights_ == nullptr ? qw : static_cast<score_t>(qw * weights_[i]);
+        const score_t delta = static_cast<score_t>(score[offset + i] - label_[i]);
+        gradients[offset + i] = static_cast<score_t>((delta >= 0 ? 1.0f - alpha : -alpha) * w);
+        hessians[offset + i] = w;
+      }
+    }
+  }
+
+  const char* GetName() const override {
+    return "multiquantile";
+  }
+
+  std::string ToString() const override {
+    std::stringstream str_buf;
+    str_buf << GetName();
+    str_buf << " alphas:" << Common::Join(alphas_, ",");
+    str_buf << " weights:" << Common::Join(quantile_weights_, ",");
+    str_buf << " monotone:" << (monotone_ ? 1 : 0);
+    return str_buf.str();
+  }
+
+  bool IsConstantHessian() const override {
+    return weights_ == nullptr;
+  }
+
+  double BoostFromScore(int class_id) const override {
+    // alpha is rounded to float as in RegressionQuantileloss
+    const double alpha = static_cast<score_t>(alphas_[class_id]);
+    if (weights_ != nullptr) {
+      auto data_reader = [this](data_size_t i) { return label_[i]; };
+      auto weight_reader = [this](data_size_t i) { return weights_[i]; };
+      return WeightedPercentile<label_t>(data_reader, weight_reader, num_data_, alpha);
+    } else {
+      auto data_reader = [this](data_size_t i) { return label_[i]; };
+      return Percentile<label_t>(data_reader, num_data_, alpha);
+    }
+  }
+
+  bool IsRenewTreeOutput() const override { return true; }
+
+  double RenewTreeOutputMulti(double, std::function<double(const label_t*, int)> residual_getter,
+                              const data_size_t* index_mapper,
+                              const data_size_t* bagging_mapper,
+                              data_size_t num_data_in_leaf,
+                              int output_index) const override {
+    const double alpha = static_cast<score_t>(alphas_[output_index]);
+    auto row = [=](data_size_t i) {
+      return bagging_mapper == nullptr ? index_mapper[i] : bagging_mapper[index_mapper[i]];
+    };
+    auto data_reader = [&](data_size_t i) { return residual_getter(label_, row(i)); };
+    if (weights_ == nullptr) {
+      return Percentile<double>(data_reader, num_data_in_leaf, alpha);
+    } else {
+      auto weight_reader = [&](data_size_t i) { return weights_[row(i)]; };
+      return WeightedPercentile<double>(data_reader, weight_reader, num_data_in_leaf, alpha);
+    }
+  }
+
+  bool IsMultiOutputSharedTree() const override { return true; }
+
+  int NumModelPerIteration() const override { return num_quantiles(); }
+
+  int NumPredictOneRow() const override { return num_quantiles(); }
+
+  void ConvertOutput(const double* input, double* output) const override {
+    for (int k = 0; k < num_quantiles(); ++k) {
+      output[k] = input[k];
+    }
+    if (monotone_) {
+      // rearrangement: sorting never increases the summed pinball loss, since alphas are increasing
+      std::sort(output, output + num_quantiles());
+    }
+  }
+
+ private:
+  int num_quantiles() const { return static_cast<int>(alphas_.size()); }
+
+  void CheckParams() {
+    if (alphas_.empty()) {
+      Log::Fatal("multiquantile requires at least one value in quantile_alphas");
+    }
+    for (size_t k = 0; k < alphas_.size(); ++k) {
+      if (!(alphas_[k] > 0.0 && alphas_[k] < 1.0)) {
+        Log::Fatal("quantile_alphas must be in (0, 1), got %f", alphas_[k]);
+      }
+      if (k > 0 && alphas_[k] <= alphas_[k - 1]) {
+        Log::Fatal("quantile_alphas must be strictly increasing");
+      }
+    }
+    if (quantile_weights_.empty()) {
+      quantile_weights_.assign(alphas_.size(), 1.0);
+    }
+    if (quantile_weights_.size() != alphas_.size()) {
+      Log::Fatal("quantile_weights must have the same length as quantile_alphas (%zu vs %zu)",
+                 quantile_weights_.size(), alphas_.size());
+    }
+    for (double w : quantile_weights_) {
+      if (!(w > 0.0)) {
+        Log::Fatal("quantile_weights must be positive, got %f", w);
+      }
+    }
+  }
+
+  // PercentileFun / WeightedPercentileFun return from the enclosing function, so wrap them
+  template <typename T, typename DataReader>
+  static double Percentile(DataReader data_reader, data_size_t cnt_data, double alpha) {
+    PercentileFun(T, data_reader, cnt_data, alpha);
+  }
+
+  template <typename T, typename DataReader, typename WeightReader>
+  static double WeightedPercentile(DataReader data_reader, WeightReader weight_reader,
+                                   data_size_t cnt_data, double alpha) {
+    WeightedPercentileFun(T, data_reader, weight_reader, cnt_data, alpha);
+  }
+
+  std::vector<double> alphas_;
+  std::vector<double> quantile_weights_;
+  bool monotone_;
+  data_size_t num_data_ = 0;
+  const label_t* label_ = nullptr;
+  const label_t* weights_ = nullptr;
+};
+
 
 /*!
 * \brief MAPE Regression Loss

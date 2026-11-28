@@ -120,6 +120,17 @@ class SerialTreeLearner: public TreeLearner {
   /*! \brief Get output of parent node, used for path smoothing */
   double GetParentOutput(const Tree* tree, const LeafSplits* leaf_splits) const;
 
+  Tree* TrainMultiOutput(const std::vector<const score_t*>& gradients,
+                         const std::vector<const score_t*>& hessians,
+                         bool is_first_tree) override;
+
+  void FitLeafOutputs(Tree* tree, const score_t* gradients, const score_t* hessians) const override;
+
+  void RenewTreeOutputMulti(Tree* tree, const ObjectiveFunction* obj,
+                            std::function<double(const label_t*, int)> residual_getter,
+                            data_size_t total_num_data, const data_size_t* bag_indices,
+                            data_size_t bag_cnt, int output_index) const override;
+
  protected:
   void ComputeBestSplitForFeature(FeatureHistogram* histogram_array_,
                                   int feature_index, int real_fidx,
@@ -170,6 +181,21 @@ class SerialTreeLearner: public TreeLearner {
                       int* cur_depth);
 
   std::set<int> FindAllForceFeatures(Json force_split_leaf_setting);
+
+  /*! \brief Allocate one histogram pool per output for multi-output training */
+  void InitMultiOutput(int num_outputs);
+
+  bool BeforeFindBestSplitMultiOutput(const Tree* tree, int left_leaf, int right_leaf);
+
+  void FindBestSplitsMultiOutput(const Tree* tree);
+
+  /*! \brief Sum gradients and hessians of every output over the data in the root */
+  void ComputeMultiOutputRootSums();
+
+  /*! \brief Find the best split of one feature, with the gain summed over all outputs */
+  void FindBestThresholdMultiOutput(FeatureHistogram* const* histograms, const double* sum_gradients,
+                                    const double* sum_hessians, data_size_t num_data,
+                                    SplitInfo* output) const;
 
   #ifdef DEBUG
   void CheckSplit(const SplitInfo& best_split_info, const int left_leaf_index, const int right_leaf_index);
@@ -236,6 +262,21 @@ class SerialTreeLearner: public TreeLearner {
   std::unique_ptr<TrainingShareStates> share_state_;
   std::unique_ptr<CostEfficientGradientBoosting> cegb_;
   std::unique_ptr<GradientDiscretizer> gradient_discretizer_;
+
+  /*! \brief number of outputs sharing each tree in multi-output training, 0 if unused */
+  int num_outputs_ = 0;
+  /*! \brief gradients and hessians of each output in multi-output training */
+  std::vector<const score_t*> multi_gradients_;
+  std::vector<const score_t*> multi_hessians_;
+  /*! \brief one histogram pool per output */
+  std::vector<std::unique_ptr<HistogramPool>> multi_histogram_pools_;
+  /*! \brief per-output histogram arrays of the parent, smaller and larger leaf */
+  std::vector<FeatureHistogram*> parent_multi_histograms_;
+  std::vector<FeatureHistogram*> smaller_multi_histograms_;
+  std::vector<FeatureHistogram*> larger_multi_histograms_;
+  /*! \brief per-output sums of gradients and hessians, indexed by leaf * num_outputs_ + output */
+  std::vector<double> multi_leaf_sum_gradients_;
+  std::vector<double> multi_leaf_sum_hessians_;
 };
 
 inline data_size_t SerialTreeLearner::GetGlobalDataCountInLeaf(int leaf_idx) const {

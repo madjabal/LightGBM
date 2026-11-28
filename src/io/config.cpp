@@ -265,6 +265,19 @@ void Config::Set(const std::unordered_map<std::string, std::string>& params) {
 
   GetMembersFromString(params);
 
+  if (objective == std::string("multiquantile")) {
+    if (quantile_alphas.empty()) {
+      quantile_alphas = {0.1, 0.5, 0.9};
+    }
+    // multiquantile predicts one output per quantile, analogous to one output per class
+    const int num_quantiles = static_cast<int>(quantile_alphas.size());
+    if (num_class != 1 && num_class != num_quantiles) {
+      Log::Fatal("num_class (%d) must be 1 or equal to the number of quantile_alphas (%d) for multiquantile",
+                 num_class, num_quantiles);
+    }
+    num_class = num_quantiles;
+  }
+
   GetAucMuWeights();
 
   GetInteractionConstraints();
@@ -305,9 +318,23 @@ void Config::CheckParamConflict() {
     if (num_class_check <= 1) {
       Log::Fatal("Number of classes should be specified and greater than 1 for multiclass training");
     }
+  } else if (objective == std::string("multiquantile")) {
+    if (static_cast<size_t>(num_class_check) != quantile_alphas.size()) {
+      Log::Fatal("Number of classes must equal the number of quantile_alphas for multiquantile training");
+    }
+    for (const std::string& metric_type : metric) {
+      if (metric_type != std::string("multiquantile") && metric_type != std::string("custom")) {
+        Log::Fatal("Only the multiquantile metric is supported with the multiquantile objective, got %s", metric_type.c_str());
+      }
+    }
   } else {
     if (task == TaskType::kTrain && num_class_check != 1) {
       Log::Fatal("Number of classes must be 1 for non-multiclass training");
+    }
+    for (const std::string& metric_type : metric) {
+      if (metric_type == std::string("multiquantile")) {
+        Log::Fatal("The multiquantile metric can only be used with the multiquantile objective");
+      }
     }
   }
   for (std::string metric_type : metric) {

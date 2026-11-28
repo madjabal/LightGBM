@@ -127,6 +127,8 @@ void SerialTreeLearner::ResetTrainingDataInner(const Dataset* train_data,
   if (reset_multi_val_bin) {
     col_sampler_.SetTrainingData(train_data_);
     GetShareStates(train_data_, is_constant_hessian, false);
+    // multi-output histogram pools are rebuilt lazily for the new data
+    multi_histogram_pools_.clear();
   }
 
   // initialize ordered gradients and hessians
@@ -162,11 +164,16 @@ void SerialTreeLearner::ResetConfig(const Config* config) {
     // push split information for all leaves
     best_split_per_leaf_.resize(config_->num_leaves);
     data_partition_->ResetLeaves(config_->num_leaves);
+    // multi-output histogram pools are rebuilt lazily for the new number of leaves
+    multi_histogram_pools_.clear();
   } else {
     config_ = config;
   }
   col_sampler_.SetConfig(config_);
   histogram_pool_.ResetConfig(train_data_, config_);
+  for (auto& pool : multi_histogram_pools_) {
+    pool->ResetConfig(train_data_, config_);
+  }
   if (CostEfficientGradientBoosting::IsEnable(config_)) {
     if (cegb_ == nullptr) {
       cegb_.reset(new CostEfficientGradientBoosting(this));
