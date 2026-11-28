@@ -1,3 +1,72 @@
+# LightGBM with a native `multiquantile` objective
+
+This fork adds a built-in **multi-quantile regression** objective to LightGBM's C++ core. One model fits several quantiles at once and keeps LightGBM's quantile **leaf renewal** for each of them. Its predictions **never cross**. The full write-up is in [pull request #1](https://github.com/madjabal/LightGBM/pull/1).
+
+```python
+import lightgbm as lgb
+
+booster = lgb.train(
+    {"objective": "multiquantile", "quantile_alphas": [0.05, 0.5, 0.95]},
+    lgb.Dataset(X, y),
+)
+booster.predict(X)  # shape (n_rows, 3), one column per quantile, sorted per row
+```
+
+### Why
+
+LightGBM's `quantile` objective fits one quantile per model. Getting several usually means one of two workarounds:
+
+- **One model per quantile.** Each model gets leaf renewal, but nothing ties them together, so the quantiles cross.
+- **Stacking the data** with `alpha` as a monotone-constrained feature and a custom pinball loss. This never crosses, but custom objectives can't renew leaves, so it trains slowly and less accurately.
+
+### How it works
+
+Each boosting iteration:
+
+1. computes one gradient channel per quantile;
+2. grows **one tree**, choosing each split to maximize the pinball-loss gain **summed over all quantiles**;
+3. stores one copy of that tree per quantile, with each copy's leaves renewed to the exact quantile of its residuals.
+
+At prediction, each row's outputs are sorted, which can only lower the summed pinball loss. With a single quantile, the objective reproduces `objective="quantile"` bit for bit. The core of the change is [`serial_tree_learner_multi_output.cpp`](src/treelearner/serial_tree_learner_multi_output.cpp), and the tests are in [`test_multiquantile.py`](tests/python_package_test/test_multiquantile.py).
+
+### Results
+
+Seven quantiles, the same hyperparameter grid with early stopping for every method, held-out test pinball loss (lower is better):
+
+| Dataset | multiquantile | one model per quantile (sorted) | stacked + monotone trick | rows with crossing quantiles, one model per quantile |
+|---|---|---|---|---|
+| California housing | **0.0903** | 0.0907 | 0.1005 | 43% |
+| Bike sharing | **7.52** | 7.70 | 10.94 | 59% |
+| Diamonds | 78.7 | **77.9** | 140.5 | 43% |
+| Synthetic, skewed noise | **0.3047** | 0.3077 | 0.3384 | 23% |
+
+Compared with the stacked trick, test loss is 11–79% lower. Compared with one model per quantile, accuracy is about even, with no crossings, a single model, and about 3× less training time.
+
+### Parameters
+
+| Parameter | Default | Meaning |
+|---|---|---|
+| `quantile_alphas` | `0.1,0.5,0.9` | Quantile levels, strictly increasing, in (0, 1) |
+| `quantile_weights` | equal | Relative weight of each quantile's loss |
+| `multiquantile_monotone` | `true` | Sort each row's predictions so quantiles never cross |
+
+The `multiquantile` metric (weighted mean pinball loss) is used by default. CPU, serial training and `boosting=gbdt` only for now. Unsupported settings stop with a clear error.
+
+### Install from this fork
+
+```sh
+git clone --recursive https://github.com/madjabal/LightGBM.git
+cd LightGBM
+sh ./build-python.sh bdist_wheel
+pip install --force-reinstall dist/lightgbm-*.whl
+```
+
+Install the wheel file directly as shown. `sh ./build-python.sh install` can pick up a newer LightGBM release from PyPI instead of this build.
+
+---
+
+*Everything below is the original LightGBM README.*
+
 <img src=https://github.com/microsoft/LightGBM/blob/master/docs/logo/LightGBM_logo_black_text.svg width=300 />
 
 Light Gradient Boosting Machine
